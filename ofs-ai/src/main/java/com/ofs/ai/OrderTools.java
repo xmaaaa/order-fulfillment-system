@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -24,14 +25,14 @@ public class OrderTools {
     private static final Map<String, Set<String>> ALLOWED_STATES = Map.of(
             "payOrder", Set.of("SUBMITTED"),
             "shipOrder", Set.of("PAID"),
-            "cancelOrder", Set.of("DRAFT", "SUBMITTED", "PAID")
-    );
+            "cancelOrder", Set.of("DRAFT", "SUBMITTED", "PAID"));
 
     private final RestClient restClient;
     private final PendingActionStore pendingStore;
 
+    @Autowired
     public OrderTools(@Value("${order-system.base-url:http://localhost:8888}") String baseUrl,
-                      PendingActionStore pendingStore) {
+            PendingActionStore pendingStore) {
         this(RestClient.builder().baseUrl(baseUrl), pendingStore);
         log.info("OrderTools 初始化，订单系统地址 = {}", baseUrl);
     }
@@ -71,8 +72,7 @@ public class OrderTools {
         try {
             Map<String, Object> requestBody = Map.of(
                     "userId", userId,
-                    "lines", List.of(Map.of("skuId", skuId, "quantity", quantity, "price", price))
-            );
+                    "lines", List.of(Map.of("skuId", skuId, "quantity", quantity, "price", price)));
             Map<String, Object> body = restClient.post()
                     .uri("/order/draft")
                     .body(requestBody)
@@ -105,7 +105,8 @@ public class OrderTools {
         return proposeGated("发货订单 " + orderId, "shipOrder", orderId, null);
     }
 
-    @Tool(description = "取消订单（敏感操作，需用户确认后才会真正执行）：在发货前取消订单")
+    // Legacy Java API only. Cancellation is no longer a direct model tool; use
+    // durable AfterSalesTools.
     public String cancelOrder(@ToolParam(description = "订单号") String orderId) {
         return proposeGated("取消订单 " + orderId, "cancelOrder", orderId, null);
     }
