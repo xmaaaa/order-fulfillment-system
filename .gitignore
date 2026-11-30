@@ -324,3 +324,6 @@ Temporary Items
 **/application-local.yml
 **/application-local.yaml
 **/application-local.properties
+
+# Durable local Agent checkpoints
+**/data/after-sales/
