@@ -97,6 +97,19 @@ public class OrderDomainService {
         }
     }
 
+    /** Agent 专用未支付取消：审批版本和归属必须匹配；最终写入仍通过仓储 CAS。 */
+    public Order cancelUnpaid(OrderId id, String userId, long expectedVersion) {
+        Order order = requireOrder(id);
+        if (!order.getUserId().equals(userId) || order.getVersion() != expectedVersion
+                || !(order.getState().name().equals("DRAFT") || order.getState().name().equals("SUBMITTED"))) {
+            throw new IllegalStateException("Optimistic lock conflict: cancellation plan is stale or not permitted");
+        }
+        if (!order.transition(OrderEvent.CANCEL, guard) || !orderRepository.updateVersion(order)) {
+            throw new IllegalStateException("Optimistic lock conflict: order " + id.getValue());
+        }
+        return order;
+    }
+
     /** 加载订单（供应用层或 TCC/Saga 使用），不存在则抛异常 */
     public Order getOrder(OrderId orderId) {
         return requireOrder(orderId);
