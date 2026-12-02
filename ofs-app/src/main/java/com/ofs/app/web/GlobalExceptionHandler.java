@@ -20,6 +20,12 @@ import java.util.Map;
 @ControllerAdvice
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ResponseEntity<Map<String, Object>> handleStatus(
+            org.springframework.web.server.ResponseStatusException ex, HttpServletRequest request) {
+        return error(HttpStatus.valueOf(ex.getStatusCode().value()), "REQUEST_REJECTED", ex.getReason(), request);
+    }
+
     @ExceptionHandler(IllegalOrderStateException.class)
     public ResponseEntity<Map<String, Object>> handleIllegalOrderState(IllegalOrderStateException ex,
                                                                        HttpServletRequest request) {
