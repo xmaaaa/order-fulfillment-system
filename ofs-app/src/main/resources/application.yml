@@ -1,6 +1,9 @@
 server:
   port: 8888
 
+after-sales:
+  api-key: ${AFTER_SALES_API_KEY:}
+
 info:
   app:
     name: order-fulfillment
