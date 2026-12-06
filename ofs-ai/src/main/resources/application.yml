@@ -19,6 +19,11 @@ spring:
 order-system:
   base-url: http://localhost:8888
 
+after-sales:
+  api-key: ${AFTER_SALES_API_KEY:}
+  operator-user-id: ${AFTER_SALES_OPERATOR_USER_ID:user1}
+  task-directory: ${AFTER_SALES_TASK_DIRECTORY:./data/after-sales}
+
 # 暴露健康端点，方便以后接 K8s 探针
 management:
   endpoints:
