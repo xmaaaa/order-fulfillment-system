@@ -6,6 +6,7 @@ COPY pom.xml .
 COPY xm-base/pom.xml xm-base/
 COPY ofs-domain/pom.xml ofs-domain/
 COPY ofs-app/pom.xml ofs-app/
+COPY ofs-ai/pom.xml ofs-ai/
 
 # Download dependencies
 RUN mvn dependency:go-offline -B
