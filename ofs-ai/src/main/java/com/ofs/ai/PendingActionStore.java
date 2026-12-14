@@ -11,7 +11,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 待确认操作登记处（human-in-the-loop）。
+ * 【人工确认 A 的存储：Map 中的单次操作，不是持久化售后任务】
+ * 配套入口为 ConfirmController 的 POST /confirm，ID 为 act-...。
+ * 与 aftersales.TaskStore（task-...，文件检查点）独立，不会互相转换或衔接。
  * 危险工具不直接执行，只登记动作数据并返回 actionId。
  * 确认时取出并删除，同一 actionId 只能成功取出一次；超过 TTL 视为失效。
  * 仍在内存中：多副本和重启会丢。数据本身已经可序列化，换 Redis 时接口不用改。

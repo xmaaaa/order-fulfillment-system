@@ -16,6 +16,10 @@ import java.util.Set;
 /**
  * 暴露给大模型的订单工具 —— M2.5：真正通过 HTTP 调用订单系统（ofs-app, 默认 :8888）。
  * base-url 走配置：本地是 localhost:8888，将来上 K8s 改成 Service DNS 名即可，代码不用动。
+ *
+ * 读取/创建草稿/提交：直接执行。支付/发货：只登记 PendingActionStore，等人调用 /confirm。
+ * 取消订单的模型入口是 AfterSalesTools，使用另一套持久化任务审批；本类旧 cancelOrder 不注册给模型。
+ * 以上规则在 /chat 和 /agent/manual 下相同，聊天循环的执行方式不会绕过业务确认。
  */
 @Component
 public class OrderTools {
