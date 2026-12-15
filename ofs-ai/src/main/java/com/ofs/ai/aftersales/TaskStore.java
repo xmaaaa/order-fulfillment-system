@@ -16,7 +16,11 @@ import java.util.function.Supplier;
 
 import static java.nio.file.StandardOpenOption.*;
 
-/** Single-process durable checkpoints. An OS lock rejects accidental use by a second JVM. */
+/**
+ * 人工确认 B 的文件检查点存储：一个 task-... 对应一个 JSON 文件，进程重启后可继续读取。
+ * 对照 PendingActionStore：后者保存 act-... 到内存 Map，重启即丢失。
+ * 当前仅支持单进程，一个操作系统文件锁阻止两个 JVM 同时使用同一目录。
+ */
 @Component
 public class TaskStore implements AutoCloseable {
     private final Path directory;
