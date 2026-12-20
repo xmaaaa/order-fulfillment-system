@@ -1,5 +1,6 @@
 package com.ofs.ai;
 
+import com.ofs.ai.aftersales.AfterSalesTools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -18,9 +19,15 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 演示"框架层拦截"：internalToolExecutionEnabled(false) 关闭自动执行，
- * 由我们自己写工具调用循环——模型每次"想调工具"时先交回给我们，我们看过再放行。
- * 对比：ChatController 里的 /chat 是 internalToolExecutionEnabled=true（默认），循环由框架自动跑完。
+ * 【代码控制工具循环的演示入口，不是人工审批入口】
+ * manual 表示开发者手写模型/工具循环，不表示真人逐步批准。
+ * 模型提出工具调用后，由本类 Java 代码执行工具、回填结果、再次请求模型；当前只记录日志后直接执行。
+ * 对照 ChatController：那里由 Spring AI 自动完成同一个循环。两个 Controller 互不调用，任选一个入口。
+ *
+ * 工具执行后是否需要真人确认，是工具本身的业务规则，与使用哪个聊天入口无关：
+ * 1. OrderTools.payOrder/shipOrder → PendingActionStore（内存）→ 人调 POST /confirm 后立即尝试执行。
+ * 2. AfterSalesTools.proposeAfterSales → TaskStore（文件）→ 人调 approve，再调 resume 执行。
+ * 两套确认流程相互独立，均不会由本类自动批准。工具返回“待确认”后，模型可结束本轮回答。
  */
 @RestController
 public class ManualAgentController {
@@ -31,15 +38,17 @@ public class ManualAgentController {
     private final ToolCallingManager toolCallingManager; // 负责真正执行工具调用的组件
     private final OrderTools orderTools;
     private final KnowledgeTools knowledgeTools;
+    private final AfterSalesTools afterSalesTools;
 
     public ManualAgentController(ChatModel chatModel,
                                  ToolCallingManager toolCallingManager,
                                  OrderTools orderTools,
-                                 KnowledgeTools knowledgeTools) {
+                                 KnowledgeTools knowledgeTools, AfterSalesTools afterSalesTools) {
         this.chatModel = chatModel;
         this.toolCallingManager = toolCallingManager;
         this.orderTools = orderTools;
         this.knowledgeTools = knowledgeTools;
+        this.afterSalesTools = afterSalesTools;
     }
 
     @GetMapping("/agent/manual")
@@ -47,7 +56,7 @@ public class ManualAgentController {
 
         // ★ 关键：internalToolExecutionEnabled(false) → 框架不自动执行工具，把控制权交回我们
         ToolCallingChatOptions options = ToolCallingChatOptions.builder()
-                .toolCallbacks(ToolCallbacks.from(orderTools, knowledgeTools))
+                .toolCallbacks(ToolCallbacks.from(orderTools, knowledgeTools, afterSalesTools))
                 .internalToolExecutionEnabled(false)
                 .build();
 
@@ -55,19 +64,20 @@ public class ManualAgentController {
         ChatResponse response = chatModel.call(prompt);
 
         int round = 0;
-        // 我们自己写 ReAct 循环：只要模型还想调工具，就拦一下、放行、再问
+        // 代码控制循环：检查工具请求 → 执行工具 → 回填结果 → 再问模型，没有真人等待环节。
         while (response.hasToolCalls()) {
             round++;
+            if (round > 8) return "工具调用达到 8 轮上限。售后任务可凭任务 ID 查询或恢复；不要重复创建。";
 
-            // —— 拦截点：模型请求调用工具，但框架没执行，交回给我们 ——
+            // 模型已提出工具调用，但尚未执行。此处可以加入确定性的权限/参数校验。
             List<AssistantMessage.ToolCall> calls = response.getResult().getOutput().getToolCalls();
             for (AssistantMessage.ToolCall c : calls) {
-                log.info("🛑 [第{}轮·拦截] 模型想调用工具: {}  参数={}", round, c.name(), c.arguments());
-                // ↑ 这里就是你插入【人工审批 / 权限校验 / 参数改写 / 危险操作拦截】的地方
+                log.info("[代码控制循环·第{}轮] 模型请求工具: {} 参数={}", round, c.name(), c.arguments());
             }
-            log.info("▶️ [第{}轮·放行] 执行上述工具调用", round);
+            log.info("[代码控制循环·第{}轮] 执行工具；敏感工具只登记待确认操作或任务", round);
 
-            // 放行：真正执行工具，拿到"历史消息 + 工具结果"
+            // 调用工具 ≠ 完成业务操作：支付/发货工具返回 actionId，售后提案工具返回 taskId。
+            // 不在此处调用 confirm/approve/resume，真人确认通过各自的 HTTP 接口完成。
             ToolExecutionResult toolResult = toolCallingManager.executeToolCalls(prompt, response);
 
             // 带着工具结果组成下一轮 prompt，继续问模型
