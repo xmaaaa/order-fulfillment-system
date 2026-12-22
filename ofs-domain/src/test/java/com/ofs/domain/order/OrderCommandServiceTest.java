@@ -72,4 +72,26 @@ class OrderCommandServiceTest {
         orderService.cancel(id);
         assertEquals(OrderState.CANCELLED, queryService.getById(id).orElseThrow().state());
     }
+
+    @Test
+    void paymentWinningBetweenCancellationReadAndCasPreventsCancellation() {
+        var serviceRef = new java.util.concurrent.atomic.AtomicReference<OrderDomainService>();
+        var racingRepo = new InMemoryOrderRepository() {
+            @Override
+            public boolean updateVersion(Order order) {
+                if (order.getState() == OrderState.CANCELLED) {
+                    // Payment wins after cancellation validation but before the repository CAS.
+                    serviceRef.get().markPaid(order.getId(), "PAY-RACE");
+                }
+                return super.updateVersion(order);
+            }
+        };
+        var domain = new OrderDomainService(racingRepo);
+        serviceRef.set(domain);
+        OrderId id = domain.createDraft("user1", List.of(
+                new com.ofs.domain.order.domain.model.OrderLine("SKU-1", 1, new BigDecimal("10.00"))));
+        domain.submit(id);
+        assertThrows(IllegalStateException.class, () -> domain.cancelUnpaid(id, "user1", 1));
+        assertEquals(OrderState.PAID, domain.getOrder(id).getState());
+    }
 }
