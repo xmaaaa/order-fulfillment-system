@@ -15,10 +15,55 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = OfsAppApplication.class, properties = {
         "management.otlp.tracing.endpoint=",
+        "after-sales.api-key=test-agent-key",
         "ofs.scenario.outbox-relay.enabled=false"
 })
 @AutoConfigureMockMvc
 class OrderControllerIntegrationTest {
+
+    @Autowired
+    private com.ofs.domain.transaction.localmessage.LocalMessageTxSupport agentOutbox;
+
+    @Test
+    void agentCancellationRequiresKeyAndCurrentUnpaidVersion() throws Exception {
+        String id = createDraft();
+        String body = "{\"userId\":\"user1\",\"expectedVersion\":0}";
+        mockMvc.perform(post("/internal/agent/orders/{id}/cancel-unpaid", id)
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/internal/agent/orders/{id}/cancel-unpaid", id)
+                .header("X-Agent-Key", "test-agent-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":\"other\",\"expectedVersion\":0}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/internal/agent/orders/{id}/cancel-unpaid", id)
+                .header("X-Agent-Key", "test-agent-key").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/internal/agent/orders/{id}/cancel-unpaid", id)
+                .header("X-Agent-Key", "test-agent-key").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/order/{id}", id)).andExpect(jsonPath("$.state", is("CANCELLED")));
+        org.assertj.core.api.Assertions.assertThat(agentOutbox.scanPending(1000).stream()
+                .filter(m -> id.equals(m.aggregateId()) && "OrderCancelled".equals(m.eventType())).toList())
+                .hasSize(1);
+    }
+
+    @Test
+    void agentCannotExecuteStaleApprovalOrCancelPaidOrder() throws Exception {
+        String id = createDraft();
+        mockMvc.perform(post("/order/{id}/submit", id)).andExpect(status().isOk());
+        mockMvc.perform(post("/internal/agent/orders/{id}/cancel-unpaid", id)
+                .header("X-Agent-Key", "test-agent-key").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":\"user1\",\"expectedVersion\":0}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/order/{id}/paid", id).param("paymentId", "PAY-AGENT"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/internal/agent/orders/{id}/cancel-unpaid", id)
+                .header("X-Agent-Key", "test-agent-key").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":\"user1\",\"expectedVersion\":2}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/order/{id}", id)).andExpect(jsonPath("$.state", is("PAID")));
+    }
 
     static {
         System.setProperty("csp.sentinel.log.dir", "target/sentinel");
