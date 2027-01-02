@@ -63,7 +63,7 @@ Map 待确认项 10 分钟过期，AI 应用重启后丢失；取出后若执行
 | 框架 | Spring Boot **3.4.5** + Spring AI **1.0.1** | 独立于订单主系统(3.2.4)，版本隔离，互不影响 |
 | 对话模型 | **DeepSeek**（`deepseek-chat`） | OpenAI 兼容，用官方 `spring-ai-starter-model-deepseek` |
 | Embedding | 本地 ONNX transformers（all-MiniLM-L6-v2） | **DeepSeek 不提供 embedding**，用本地模型转向量，免费离线，首启下载 ~90MB |
-| 向量库 | `SimpleVectorStore`（内存） | 学习够用；生产换 pgvector/Redis/Milvus，接口不变 |
+| 政策索引 | Lucene 9.12.2（本地磁盘） | 中文 BM25、向量检索、权限与生效期过滤，共用同一份索引 |
 
 > ⚠️ Spring AI **2.0** 需 Spring Boot **4.0**（Jakarta EE 11 + Jackson 3），太新坑多，故学习用稳定的 1.x。
 
@@ -89,7 +89,9 @@ cd ofs-ai && mvn spring-boot:run
 |---|---|---|
 | `GET /chat?message=&conversationId=` | 对话 + 订单工具 + 知识库检索 + 多轮记忆 + agent 多步 | 订单类请求需要 |
 | `GET /chat/stream?message=&conversationId=` | 同上，**流式**输出(SSE 打字机效果) | 同上 |
-| `GET /rag?question=` | 手写 RAG（检索→拼提示词→生成），用来对照 agent 自主检索 | 否 |
+| `GET /rag/search?question=` | 看候选条款、版本和两路排名，不调用 DeepSeek | 否 |
+| `GET /rag/answer?question=` | 模型选择条款，服务端核对出处并组装 JSON | 否 |
+| `GET /rag?question=` | 同一答案的纯文本版本，保留旧接口 | 否 |
 | `POST /confirm?actionId=` | 旧版支付/发货人工确认（内存） | 是 |
 | `POST /agent/tasks`、`GET /agent/tasks/{id}` | 创建/查看持久化售后任务，需要 X-Agent-Key | 是 |
 | `POST /agent/tasks/{id}/approve`、`resume`、`withdraw`、`replan` | 人工审批、继续执行、撤回、重新规划，需要 X-Agent-Key | 是 |
@@ -137,14 +139,14 @@ loop:
 - `.advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))` = 指定这次用哪个 key。
 - **本质**：每次把历史重新发一遍，不是模型真记住了。
 
-### 3.4 RAG：手写三步，和 agent 自己决定何时检索
-`RagController`（`/rag`）把三步写死，每次提问都检索：
-1. **检索**：`vectorStore.similaritySearch(query, topK=3)` —— 问题也向量化，找语义最近的知识。
-2. **增强**：把命中知识拼进 prompt（"【已知资料】…只根据资料回答，没有就说不知道"）。
-3. **生成**：交给 DeepSeek。
-> 模型并不知道有向量库存在，它只看到"被塞了资料的提示词"。
+### 3.4 RAG 实战：退货运费谁承担？
 
-`KnowledgeTools.searchKnowledge` 把同一次检索包成 `@Tool`，挂到 `/chat` 和 `/agent/manual`。模型自己决定要不要查：政策问题先检索，查订单就只调订单工具。返回值是带编号的原文片段，系统提示词要求引用原句。
+先看 [示例条款](src/main/resources/policies/returns-v2.md)，再走一遍 [政策检索与发布实验](RAG.md)。
+这个例子用下单日期选版本、用品类区分生鲜和普通商品。查询入口都走 `PolicySearch`。
+
+- `/rag/search` 只查库，便于定位“没搜到”和“模型没选对”的区别。
+- `/rag/answer` 和 `/rag` 让模型选择证据 ID。Java 核对 ID 后返回政策原文。
+- `/chat` 和 `/agent/manual` 由模型决定是否调用 `KnowledgeTools.searchKnowledge`，模型自行组织答复，引用不受上述强制校验。
 
 ### 3.5 Human-in-the-loop：两套业务确认机制
 
@@ -165,7 +167,7 @@ loop:
 |---|---|---|
 | System Prompt | 设定角色/规则/工作方式 | ✅ agent 提示词 |
 | Tool / Function Calling | 调你的代码/API | ✅ OrderTools + KnowledgeTools |
-| RAG | 检索知识注入提示词 | ✅ `/rag` 手写；`/chat` 由 agent 调 `searchKnowledge` |
+| RAG | 混合检索、证据选择 | ✅ `/rag` 抽取原文，聊天可调 `searchKnowledge` |
 | Memory | 多轮上下文 | ✅ ChatMemory |
 | Structured Output | 强制 JSON schema 输出 | ⬜ |
 | **MCP** | 工具/数据的**跨进程标准协议**(USB 接口式)：Tools/Resources/Prompts | ⬜ 接现成工具或对外开放能力时才需要 |
@@ -178,7 +180,6 @@ loop:
 | 现象 | 原因 | 解法 |
 |---|---|---|
 | 启动报 `DeepSeek API key must be set` | key 文件靠"工作目录"读取，IDE 工作目录是项目根不是 ofs-ai | 把 `application-local.yml` 放 **classpath**(`src/main/resources`) |
-| 编译报 `org.springframework.ai.vectorstore 不存在` | 1.0 GA 拆了模块，VectorStore 不在 starter 里 | 加依赖 `spring-ai-vector-store` |
 | 编译报 `ToolCallbacks 找不到` | 类在 `org.springframework.ai.support`，非 `...ai.tool` | 改 import 到 `support` 包 |
 
 ---
@@ -186,7 +187,7 @@ loop:
 ## 6. 未做 / 待补（生产级差距）
 
 - **确认机制尚未统一**：支付/发货的确认 A 仍是内存 Map，重启丢失、无鉴权；售后确认 B 已有本地文件和共享密钥，但仍是单进程，approve/resume 没有自动衔接。生产需统一审批体验、身份权限及可靠存储/调度。
-- **RAG 工程化**：内存库 → pgvector/Redis；加分块策略、混合检索(向量+BM25)+rerank、按权限过滤。
+- **RAG**：尚需接入订单日期和商品主数据、真实客服身份、跨实例一致发布，以及真实语料和模型的持续评测。
 - **记忆分层**：短期窗口 + 长期(持久化用户画像) + 超长对话摘要压缩。
 - **评估(Eval)**：工具调用正确率/幻觉率，LLM-as-judge，上线前必备。
 - **护栏(Guardrails)**：输入输出安全、PII 脱敏、越狱防护。
